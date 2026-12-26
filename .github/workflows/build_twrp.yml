@@ -1,0 +1,77 @@
+name: Build TWRP Xiaomi 13 (fuxi) A17
+
+on:
+  workflow_dispatch:
+    inputs:
+      manifest_branch:
+        description: 'Nhánh TWRP manifest (twrp-12.1 hoặc twrp-14.1)'
+        required: true
+        default: 'twrp-12.1'
+      device_tree_url:
+        description: 'Link Git repo Device Tree fuxi'
+        required: true
+        default: 'https://github.com/manhthangkx/android_device_xiaomi_fuxi.git'
+      device_tree_branch:
+        description: 'Nhánh của Device Tree'
+        required: true
+        default: 'fuxi_global-user-13-TKQ1.221114.001-OS3.0.3.0.WMCMIXM-release-keys'
+      lunch_prefix:
+        description: 'Tiền tố lunch (omni hoặc twrp)'
+        required: true
+        default: 'omni'
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 240
+
+    steps:
+      - name: Giải phóng dung lượng ổ đĩa
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force || true
+          df -h
+
+      - name: Cài đặt gói biên dịch AOSP/TWRP
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git repo bc bison build-essential ccache curl flex \
+            g++-multilib gcc-multilib gnupg gperf imagemagick lib32ncurses5-dev \
+            lib32readline-dev lib32z1-dev liblz4-tool libncurses5 libncurses5-dev \
+            libsdl1.2-dev libssl-dev libxml2 libxml2-utils lzop pngcrush rsync \
+            schedtool squashfs-tools xsltproc zip zlib1g-dev python-is-python3 cpio zstd
+
+      - name: Khởi tạo và đồng bộ mã nguồn TWRP
+        run: |
+          mkdir -p ~/twrp && cd ~/twrp
+          git config --global user.name "TWRP Builder"
+          git config --global user.email "builder@localhost"
+          git config --global color.ui false
+          repo init --depth=1 -u https://github.com/minimal-manifest-twrp/platform_manifest_twrp_aosp.git -b "${{ github.event.inputs.manifest_branch }}"
+          repo sync -c -j$(nproc --all) --force-sync --no-clone-bundle --no-tags
+
+      - name: Tải Device Tree Xiaomi 13 (fuxi)
+        run: |
+          cd ~/twrp
+          git clone --depth=1 "${{ github.event.inputs.device_tree_url }}" -b "${{ github.event.inputs.device_tree_branch }}" device/xiaomi/fuxi
+
+      - name: Biên dịch recovery.img cho fuxi
+        run: |
+          cd ~/twrp
+          export ALLOW_MISSING_DEPENDENCIES=true
+          export LC_ALL=C
+          source build/envsetup.sh
+          lunch "${{ github.event.inputs.lunch_prefix }}_fuxi-eng"
+          mka recoveryimage -j$(nproc --all)
+
+      - name: Kiểm tra và đóng gói đầu ra
+        run: |
+          ls -lh ~/twrp/out/target/product/fuxi/recovery.img
+          cp ~/twrp/out/target/product/fuxi/recovery.img ~/twrp/TWRP-fuxi-A17.img
+
+      - name: Tải lên Artifact để tải về
+        uses: actions/upload-artifact@v4
+        with:
+          name: TWRP-fuxi-A17
+          path: ~/twrp/TWRP-fuxi-A17.img
+          retention-days: 14
